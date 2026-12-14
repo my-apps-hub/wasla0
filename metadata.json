@@ -1,0 +1,6 @@
+{
+  "name": "Wasla",
+  "description": "E-commerce order management dashboard for tracking orders, fulfillment progress, and sales analytics in EGP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

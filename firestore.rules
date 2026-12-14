@@ -1,0 +1,230 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Pillar 2: Validation Blueprints
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'storeName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'storeName', 'phone', 'onboardingCompleted', 'email2faEnabled', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role == 'merchant'
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
+        && (!('email2faEnabled' in data) || data.email2faEnabled is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, customerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'phone', 'address', 'city', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'email', 'phone', 'address', 'city', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == customerId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 40
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 300
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['Pending', 'Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled'];
+    }
+
+    function isValidPaymentStatus(status) {
+      return status in ['Paid', 'Pending', 'Refunded'];
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'orderNumber', 'ownerId', 'customerId', 'customerName',
+          'customerPhone', 'shippingAddress', 'city', 'date', 'isoDate',
+          'items', 'subtotal', 'shipping', 'total', 'paymentMethod',
+          'paymentStatus', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'ownerId', 'customerId', 'customerName',
+          'customerEmail', 'customerPhone', 'shippingAddress', 'city', 'date',
+          'isoDate', 'items', 'subtotal', 'shipping', 'total',
+          'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == orderId
+        && data.orderNumber is string && data.orderNumber.size() >= 2 && data.orderNumber.size() <= 32
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 160))
+        && data.customerPhone is string && data.customerPhone.size() >= 4 && data.customerPhone.size() <= 40
+        && data.shippingAddress is string && data.shippingAddress.size() >= 4 && data.shippingAddress.size() <= 300
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.date is string && data.date.size() >= 3 && data.date.size() <= 40
+        && data.isoDate is string && data.isoDate.size() >= 8 && data.isoDate.size() <= 20
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 20 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000
+        && data.shipping is number && data.shipping >= 0 && data.shipping <= 100000
+        && data.total is number && data.total >= 0 && data.total <= 1100000
+        && data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 80
+        && isValidPaymentStatus(data.paymentStatus)
+        && isValidOrderStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryEntry(data, orderId, historyId) {
+      return data.keys().hasAll([
+          'id', 'orderId', 'ownerId', 'previousStatus', 'newStatus',
+          'title', 'description', 'timestamp', 'actor', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderId', 'ownerId', 'previousStatus', 'newStatus',
+          'title', 'description', 'timestamp', 'actor', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == historyId
+        && isValidId(data.orderId)
+        && data.orderId == orderId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && (data.previousStatus == 'None' || isValidOrderStatus(data.previousStatus))
+        && isValidOrderStatus(data.newStatus)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.timestamp is string && data.timestamp.size() >= 3 && data.timestamp.size() <= 64
+        && data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // Users Collection (PII strictly restricted to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'storeName', 'phone', 'onboardingCompleted', 'email2faEnabled', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Customers Collection (Owner-scoped PII)
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(customerId)
+        && isVerifiedUser()
+        && isValidCustomer(incoming(), customerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidCustomer(incoming(), customerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'address', 'city', 'updatedAt']);
+      allow delete: if isValidId(customerId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    // Orders Collection
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(orderId)
+        && isVerifiedUser()
+        && isValidOrder(incoming(), orderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'Delivered'
+        && existing().status != 'Cancelled'
+        && isValidOrder(incoming(), orderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update Order Status & Payment Status
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+          ||
+          // Action 2: Edit Order Details (customer shipping, items, totals, payment)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName', 'customerEmail', 'customerPhone', 'shippingAddress',
+            'city', 'items', 'subtotal', 'shipping', 'total',
+            'paymentMethod', 'paymentStatus', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(orderId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      // Order History Subcollection (Master Gate + Atomicity Guarantee)
+      match /history/{historyId} {
+        allow get: if isValidId(orderId)
+          && isValidId(historyId)
+          && isSignedIn()
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(orderId)
+          && isSignedIn()
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(orderId)
+          && isValidId(historyId)
+          && isVerifiedUser()
+          && isValidHistoryEntry(incoming(), orderId, historyId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/orders/$(orderId))
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
